@@ -1,29 +1,26 @@
 import { useMemo } from "react";
 import { C, TASK_STATS } from "../constants";
-import { habitName, habitAvoid } from "../utils";
+import { habitName, habitAvoid, habitSucceeded, elapsedDays, mkey } from "../utils";
 
 export default function DashPage({ habits, completions, tasks, year, month, days }) {
-  const now = new Date();
-  const mk = `${year}-${String(month).padStart(2, "0")}`;
-  const monthTasks = tasks[mk] || [];
+  const mk = mkey(year, month);
+  const pastDays = elapsedDays(year, month);
 
   const stats = useMemo(() => {
-    let totalDone = 0, totalPoss = 0;
+    const monthTasks = tasks[mk] || [];
     const perHabit = habits.map((h, hi) => {
       let done = 0;
-      for (let d = 1; d <= days; d++) {
+      for (let d = 1; d <= pastDays; d++) {
         const v = completions[mk]?.[hi]?.[d];
-        const avoid = habitAvoid(h);
-        if (avoid) { if (v !== "done") done++; }
-        else { if (v === "done") done++; }
+        if (habitSucceeded(h, v)) done++;
       }
-      const pastDays = year === now.getFullYear() && month === now.getMonth() ? Math.min(now.getDate(), days) : days;
-      totalDone += done; totalPoss += pastDays;
       return { name: habitName(h), done, total: pastDays, pct: pastDays > 0 ? Math.round(done / pastDays * 100) : 0, avoid: habitAvoid(h) };
     });
+    const totalDone = perHabit.reduce((sum, habit) => sum + habit.done, 0);
+    const totalPoss = habits.length * pastDays;
 
     const tTotal = monthTasks.filter(t => t.task?.trim()).length;
-    const tDone = monthTasks.filter(t => t.status === "✅ Done").length;
+    const tDone = monthTasks.filter(t => t.task?.trim() && t.status === "✅ Done").length;
     const tPct = tTotal > 0 ? Math.round(tDone / tTotal * 100) : 0;
 
     const overallPct = totalPoss > 0 ? Math.round(totalDone / totalPoss * 100) : 0;
@@ -34,11 +31,10 @@ export default function DashPage({ habits, completions, tasks, year, month, days
     for (let w = 0; w < Math.ceil(days / 7); w++) {
       const ws = w * 7 + 1, we = Math.min(ws + 6, days);
       let wd = 0, wp = 0;
-      for (let d = ws; d <= we; d++) {
+      for (let d = ws; d <= Math.min(we, pastDays); d++) {
         habits.forEach((h, hi) => {
           const v = completions[mk]?.[hi]?.[d];
-          const avoid = habitAvoid(h);
-          if (avoid) { if (v !== "done") wd++; } else { if (v === "done") wd++; }
+          if (habitSucceeded(h, v)) wd++;
           wp++;
         });
       }
@@ -46,7 +42,7 @@ export default function DashPage({ habits, completions, tasks, year, month, days
     }
 
     return { perHabit, tTotal, tDone, tPct, overallPct, tsByStatus, weeks };
-  }, [habits, completions, tasks, year, month, days, mk]);
+  }, [habits, completions, tasks, days, mk, pastDays]);
 
   const pCol = (p) => p >= 80 ? C.lime : p >= 50 ? C.gold : p >= 30 ? C.orange : C.red;
 

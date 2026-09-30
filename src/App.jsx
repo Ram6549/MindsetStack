@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
-import { C, DEFAULT_HABITS, MONTHS } from "./constants";
-import { dim, mkey, habitAvoid } from "./utils";
+import { useState, useEffect, useLayoutEffect, useCallback } from "react";
+import { C, DEFAULT_HABITS } from "./constants";
+import { dim, mkey, habitSucceeded, elapsedDays } from "./utils";
 import {
-  load, save, profKey, migrateData,
+  load, profKey, migrateData, saveProfileState, exportProfile, loadEvents, saveEvents,
   loadProfiles, saveProfiles, getActiveId, setActiveId,
   importProfile as doImport, moveProfileToBin, restoreProfileFromBin,
   resetProfileData, removeFromBin, emptyBin, loadBin,
@@ -19,12 +19,15 @@ import TaskPage from "./pages/TaskPage";
 import DashPage from "./pages/DashPage";
 import YearPage from "./pages/YearPage";
 import ReviewPage from "./pages/ReviewPage";
+import CalendarPage from "./pages/CalendarPage";
+import ReminderCenter from "./components/ReminderCenter";
 
 import "./index.css";
 
 const TABS = [
   { id: "habit", label: "💪 HABITS" },
   { id: "task",  label: "✅ TASKS" },
+  { id: "calendar", label: "🗓 CALENDAR" },
   { id: "dash",  label: "📊 DASHBOARD" },
   { id: "year",  label: "📅 YEAR VIEW" },
   { id: "review",label: "📝 REVIEW" },
@@ -33,8 +36,13 @@ const TABS = [
 export default function App() {
   const now = new Date();
 
-  // Run migrations once
-  useEffect(() => { migrateData(); }, []);
+  const [storageError, setStorageError] = useState("");
+  const [reviewRevision, setReviewRevision] = useState(0);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Report failed external storage writes.
+    try { migrateData(); } catch (error) { setStorageError(error.message); }
+  }, []);
 
   // ── Profiles ──
   const [profiles,   setProfiles]   = useState(loadProfiles);
@@ -47,9 +55,11 @@ export default function App() {
   const [tab,     setTab]     = useState("habit");
   const [year,    setYear]    = useState(now.getFullYear());
   const [month,   setMonth]   = useState(now.getMonth());
-  const [habits,  setHabits]  = useState([]);
-  const [completions, setCompletions] = useState({});
-  const [allTasks, setAllTasks] = useState({});
+  const [habits,  setHabits]  = useState(() => load(profKey(activeId, "habits")) ?? DEFAULT_HABITS.map(h => ({ ...h })));
+  const [completions, setCompletions] = useState(() => load(profKey(activeId, "completions")) ?? {});
+  const [allTasks, setAllTasks] = useState(() => load(profKey(activeId, "tasks")) ?? {});
+  const [calendarEvents, setCalendarEvents] = useState(() => loadEvents(activeId));
+  const [calendarDate, setCalendarDate] = useState(null);
   const [search,  setSearch]  = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
   const [jumpDay, setJumpDay] = useState(null);
@@ -57,33 +67,19 @@ export default function App() {
 
   const mk = mkey(year, month);
   const days = dim(year, month);
+  const scoreDays = elapsedDays(year, month);
   const monthTasks = allTasks[mk] || [];
 
-  // ── Load profile data ──
-  useEffect(() => {
-    const hk = profKey(activeId, "habits");
-    const ck = profKey(activeId, "completions");
-    const tk = profKey(activeId, "tasks");
-    setHabits(load(hk) || DEFAULT_HABITS.map(h => ({ ...h })));
-    setCompletions(load(ck) || {});
-    setAllTasks(load(tk) || {});
-  }, [activeId]);
+  const persistCurrent = useCallback(() => {
+    saveProfileState(activeId, habits, completions, allTasks);
+  }, [activeId, habits, completions, allTasks]);
 
-  // ── Save effects (debounced) ──
-  useEffect(() => {
-    const tid = setTimeout(() => save(profKey(activeId, "habits"), habits), 200);
-    return () => clearTimeout(tid);
-  }, [habits, activeId]);
-
-  useEffect(() => {
-    const tid = setTimeout(() => save(profKey(activeId, "completions"), completions), 200);
-    return () => clearTimeout(tid);
-  }, [completions, activeId]);
-
-  useEffect(() => {
-    const tid = setTimeout(() => save(profKey(activeId, "tasks"), allTasks), 200);
-    return () => clearTimeout(tid);
-  }, [allTasks, activeId]);
+  // Save each committed edit before the next interaction can switch/close the profile.
+  useLayoutEffect(() => {
+    try { persistCurrent(); }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Report failed external storage writes.
+    catch (error) { setStorageError(error.message); }
+  }, [persistCurrent]);
 
   // ── Duplicate window detection ──
   useEffect(() => {
@@ -111,43 +107,30 @@ export default function App() {
 
   const toggleCell = useCallback((hIdx, day) => {
     setCompletions(prev => {
-      const next = { ...prev };
-      if (!next[mk]) next[mk] = {};
-      if (!next[mk][hIdx]) next[mk][hIdx] = {};
-      const cur = next[mk][hIdx][day];
-      const avoid = habitAvoid(habits[hIdx]);
-
-      let nv;
-      if (avoid) {
-        nv = cur === "done" ? "missed" : cur === "missed" ? null : "done";
-      } else {
-        nv = cur === "done" ? "missed" : cur === "missed" ? null : "done";
-      }
-      next[mk][hIdx][day] = nv;
-      return next;
+      const cur = prev[mk]?.[hIdx]?.[day];
+      const nv = cur === "done" ? "missed" : cur === "missed" ? null : "done";
+      return { ...prev, [mk]: { ...prev[mk], [hIdx]: { ...prev[mk]?.[hIdx], [day]: nv } } };
     });
-  }, [mk, habits]);
+  }, [mk]);
 
   const habitDone = useCallback((hIdx) => {
     let cnt = 0;
-    for (let d = 1; d <= days; d++) {
+    for (let d = 1; d <= scoreDays; d++) {
       const v = completions[mk]?.[hIdx]?.[d];
-      const avoid = habitAvoid(habits[hIdx]);
-      if (avoid) { if (v === "missed") cnt++; }
-      else { if (v === "done") cnt++; }
+      if (habitSucceeded(habits[hIdx], v)) cnt++;
     }
     return cnt;
-  }, [completions, mk, days, habits]);
+  }, [completions, mk, scoreDays, habits]);
 
   const dayTotal = useCallback((day) => {
+    if (day > scoreDays) return 0;
     let cnt = 0;
     habits.forEach((h, hi) => {
       const v = completions[mk]?.[hi]?.[day];
-      if (habitAvoid(h)) { if (v === "missed") cnt++; }
-      else { if (v === "done") cnt++; }
+      if (habitSucceeded(h, v)) cnt++;
     });
     return cnt;
-  }, [completions, mk, habits]);
+  }, [completions, mk, habits, scoreDays]);
 
   const deleteHabits = useCallback((indices) => {
     setHabits(prev => prev.filter((_, i) => !indices.includes(i)));
@@ -189,75 +172,125 @@ export default function App() {
 
   // ── Profile operations ──
   const switchProfile = useCallback((id) => {
-    setActiveId(id); setActiveIdSt(id);
-  }, []);
+    const nextHabits = load(profKey(id, "habits")) ?? DEFAULT_HABITS.map(h => ({ ...h }));
+    const nextCompletions = load(profKey(id, "completions")) ?? {};
+    const nextTasks = load(profKey(id, "tasks")) ?? {};
+    const nextEvents = loadEvents(id);
+    setActiveId(id);
+    setActiveIdSt(id);
+    setHabits(nextHabits);
+    setCompletions(nextCompletions);
+    setAllTasks(nextTasks);
+    setCalendarEvents(nextEvents);
+  }, [setActiveIdSt, setHabits, setCompletions, setAllTasks, setCalendarEvents]);
 
   const createProfile = useCallback((name) => {
-    const id = "p" + Date.now();
+    const id = "p" + crypto.randomUUID();
     const prof = { id, name, createdAt: Date.now() };
     const next = [...profiles, prof];
-    setProfiles(next); saveProfiles(next);
+    saveProfiles(next); setProfiles(next);
     switchProfile(id);
-  }, [profiles, switchProfile]);
+  }, [profiles, switchProfile, setProfiles]);
 
   const deleteProfile = useCallback((id) => {
     const prof = profiles.find(p => p.id === id);
-    if (prof) moveProfileToBin(id, prof.name);
     const next = profiles.filter(p => p.id !== id);
-    setProfiles(next); saveProfiles(next);
+    if (!prof || !next.length) return;
+    if (activeId === id) switchProfile(next[0].id);
+    moveProfileToBin(id, prof.name, next);
+    setProfiles(next);
     setBin(loadBin());
-    if (activeId === id) switchProfile(next[0]?.id || "default");
-  }, [profiles, activeId, switchProfile]);
+  }, [profiles, activeId, switchProfile, setProfiles, setBin]);
 
   const resetProfile = useCallback((id) => {
     resetProfileData(id);
-    if (id === activeId) { setHabits([]); setCompletions({}); setAllTasks({}); }
-  }, [activeId]);
+    if (id === activeId) {
+      setHabits([]); setCompletions({}); setAllTasks({});
+      setCalendarEvents([]);
+      setReviewRevision(value => value + 1);
+    }
+  }, [activeId, setReviewRevision, setHabits, setCompletions, setAllTasks, setCalendarEvents]);
 
   const renameProfile = useCallback((id, name) => {
     const next = profiles.map(p => p.id === id ? { ...p, name } : p);
-    setProfiles(next); saveProfiles(next);
-  }, [profiles]);
+    saveProfiles(next); setProfiles(next);
+  }, [profiles, setProfiles]);
 
   const handleImport = useCallback((json) => {
     const { updated } = doImport(json, profiles);
     setProfiles(updated);
-  }, [profiles]);
+  }, [profiles, setProfiles]);
 
   const handleRestore = useCallback((item) => {
     const { updated } = restoreProfileFromBin(item, profiles);
     setProfiles(updated);
 
-    removeFromBin(item.deletedAt);
     setBin(loadBin());
-  }, [profiles]);
+  }, [profiles, setProfiles, setBin]);
 
   const handlePermDelete = useCallback((deletedAt) => {
     removeFromBin(deletedAt);
     setBin(loadBin());
-  }, []);
+  }, [setBin]);
 
   const handleEmptyBin = useCallback(() => {
     emptyBin();
     setBin([]);
-  }, []);
+  }, [setBin]);
 
   const handleJump = useCallback((y, m, d) => {
     setYear(y); setMonth(m); setTab("task");
     setJumpDay({ y, m, d });
-  }, []);
+  }, [setYear, setMonth, setTab, setJumpDay]);
+
+  const withStorageFeedback = (action) => (...args) => {
+    try {
+      persistCurrent();
+      action(...args);
+      setStorageError("");
+    } catch (error) { setStorageError(error.message); }
+  };
+
+  const handleExport = (id, name) => {
+    try {
+      exportProfile(id, name, id === activeId ? { habits, completions, tasks: allTasks } : {});
+    } catch (error) { setStorageError(error.message); }
+  };
+
+  const calendarChanged = useCallback((id, events) => {
+    if (id === activeId) setCalendarEvents(events);
+  }, [activeId, setCalendarEvents]);
+
+  const changeCalendar = events => {
+    saveEvents(activeId, events);
+    setCalendarEvents(events);
+  };
+
+  const openCalendar = (id, date) => {
+    try {
+      if (!profiles.some(profile => profile.id === id)) return;
+      persistCurrent();
+      if (id !== activeId) switchProfile(id);
+      setCalendarDate(date); setTab('calendar');
+    } catch (error) { setStorageError(error.message); }
+  };
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg }}>
+      <ReminderCenter profiles={profiles} onEventsChanged={calendarChanged} onOpen={openCalendar} />
+      {storageError && <div role="alert" style={{ padding: 12, color: C.red }}>
+        {storageError} <button onClick={withStorageFeedback(() => {})}>Retry save</button>
+        <button onClick={() => handleExport(activeId, activeProfile.name)}>Export backup</button>
+      </div>}
       {dupWarn && <DuplicateWarning onContinue={() => setDupWarn(false)} onClose={() => window.close()} />}
-      {search && <GlobalDateSearch allTasks={allTasks} allCompletions={completions} onClose={() => setSearch(false)} onJump={handleJump} />}
+      {search && <GlobalDateSearch allTasks={allTasks} onClose={() => setSearch(false)} onJump={handleJump} />}
       {quickAdd && <QuickAddTask year={year} month={month} days={days} onAdd={handleQuickAdd} onClose={() => setQuickAdd(false)} />}
       {showProfMgr && (
         <ProfileManager profiles={profiles} activeId={activeId}
-          onSwitch={switchProfile} onCreate={createProfile} onDelete={deleteProfile}
-          onReset={resetProfile} onImport={handleImport} onClose={() => setShowProfMgr(false)}
-          onRename={renameProfile} bin={bin} onRestore={handleRestore}
-          onPermDelete={handlePermDelete} onEmptyBin={handleEmptyBin} />
+          onSwitch={withStorageFeedback(switchProfile)} onCreate={withStorageFeedback(createProfile)} onDelete={withStorageFeedback(deleteProfile)}
+          onReset={withStorageFeedback(resetProfile)} onImport={handleImport} onClose={() => setShowProfMgr(false)}
+          onRename={withStorageFeedback(renameProfile)} bin={bin} onRestore={withStorageFeedback(handleRestore)}
+          onPermDelete={withStorageFeedback(handlePermDelete)} onEmptyBin={withStorageFeedback(handleEmptyBin)} onExport={handleExport} error={storageError} />
       )}
 
       {/* Navbar */}
@@ -293,24 +326,24 @@ export default function App() {
         )}
 
         {tab === "habit" && (
-          <HabitPage habits={habits} setHabits={setHabits} deleteHabits={deleteHabits}
-            year={year} month={month} days={days}
+          <HabitPage key={activeId} habits={habits} setHabits={setHabits} deleteHabits={deleteHabits}
+            year={year} month={month} days={days} scoreDays={scoreDays}
             toggleCell={toggleCell} getCell={getCell} habitDone={habitDone} dayTotal={dayTotal} />
         )}
         {tab === "task" && (
-          <TaskPage tasks={monthTasks} setTasks={setMonthTasks} updateTask={updateTask}
-            year={year} month={month} days={days} jumpDay={jumpDay}
-            allTasks={allTasks} setAllTasks={setAllTasks} />
+          <TaskPage key={`${activeId}:${mk}`} tasks={monthTasks} setTasks={setMonthTasks} updateTask={updateTask}
+            year={year} month={month} days={days} jumpDay={jumpDay} />
         )}
         {tab === "dash" && (
           <DashPage habits={habits} completions={completions} tasks={allTasks}
             year={year} month={month} days={days} />
         )}
+        {tab === "calendar" && <CalendarPage key={`${activeId}:${calendarDate}`} events={calendarEvents} onChange={changeCalendar} initialDate={calendarDate} />}
         {tab === "year" && (
           <YearPage habits={habits} completions={completions} year={year} />
         )}
         {tab === "review" && (
-          <ReviewPage habits={habits} completions={completions} tasks={allTasks}
+          <ReviewPage key={`${activeId}:${reviewRevision}`} habits={habits} completions={completions} tasks={allTasks}
             year={year} month={month} activeId={activeId} />
         )}
       </main>

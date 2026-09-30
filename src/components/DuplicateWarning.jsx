@@ -34,9 +34,9 @@ function DuplicateWarning({ onContinue, onClose }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {[
-                ["🔗", "Both windows share the same profile data in real time"],
-                ["⚡", "Any change in one window instantly appears in the other"],
-                ["💡", "You can use a different profile in each window independently"],
+                ["⚠️", "Changes do not synchronize between browser windows"],
+                ["💾", "Editing the same profile in two windows can overwrite data"],
+                ["💡", "Close this window and continue in the original window"],
               ].map(([icon, text]) => (
                 <div key={text} style={{ display: "flex", gap: 9, alignItems: "flex-start" }}>
                   <span style={{ fontSize: 13, flexShrink: 0, marginTop: 1 }}>{icon}</span>

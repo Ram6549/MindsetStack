@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { C, MONTHS } from "../constants";
-import { dim, mkey, habitAvoid } from "../utils";
+import { dim, mkey, habitSucceeded, elapsedDays } from "../utils";
 import { load, save, profKey } from "../storage";
 
 export default function ReviewPage({ habits, completions, tasks, year, month, activeId }) {
@@ -14,11 +14,9 @@ export default function ReviewPage({ habits, completions, tasks, year, month, ac
 
   // Reviews are kept in React state so controlled textareas re-render on change
   const [localReviews, setLocalReviews] = useState(() => load(reviewKey) || {});
+  const [saveError, setSaveError] = useState("");
 
-  // Reload when the active profile changes
-  useEffect(() => {
-    setLocalReviews(load(reviewKey) || {});
-  }, [reviewKey]);
+  // App remounts this page when switching or resetting profiles.
 
   const goToPrev = () => {
     if (viewMonth === 0) { setViewYear(y => y - 1); setViewMonth(11); }
@@ -37,6 +35,7 @@ export default function ReviewPage({ habits, completions, tasks, year, month, ac
   };
 
   const isCurrentMonth = viewYear === now.getFullYear() && viewMonth === now.getMonth();
+  const pastDays = elapsedDays(viewYear, viewMonth);
 
   // Build weeks for the viewed month
   const weeks = useMemo(() => {
@@ -46,10 +45,10 @@ export default function ReviewPage({ habits, completions, tasks, year, month, ac
     for (let w = 0; w < Math.ceil(d2 / 7); w++) {
       const ws = w * 7 + 1, we = Math.min(ws + 6, d2);
       let hDone = 0, hTotal = 0;
-      for (let d = ws; d <= we; d++) {
+      for (let d = ws; d <= Math.min(we, pastDays); d++) {
         habits.forEach((h, hi) => {
           const v = completions[mk2]?.[hi]?.[d];
-          if (habitAvoid(h)) { if (v !== "done") hDone++; } else { if (v === "done") hDone++; }
+          if (habitSucceeded(h, v)) hDone++;
           hTotal++;
         });
       }
@@ -64,7 +63,7 @@ export default function ReviewPage({ habits, completions, tasks, year, month, ac
       });
     }
     return result;
-  }, [habits, completions, tasks, viewYear, viewMonth]);
+  }, [habits, completions, tasks, viewYear, viewMonth, pastDays]);
 
   const wk = weeks[selWeek] || weeks[0];
 
@@ -73,22 +72,18 @@ export default function ReviewPage({ habits, completions, tasks, year, month, ac
   const weekReviews = localReviews[mk]         || {};
   const curReview   = weekReviews[selWeek]     || {};
 
-  // Save a field — updates React state AND localStorage atomically
+  // Persist before committing the edit; failed writes keep the previous saved value.
   const saveField = (field, value) => {
-    setLocalReviews(prev => {
-      const next = { ...prev };
-      if (!next[mk])         next[mk]         = {};
-      if (!next[mk][selWeek]) next[mk][selWeek] = {};
-      next[mk][selWeek] = { ...next[mk][selWeek], [field]: value };
-      save(reviewKey, next);
-      return next;
-    });
+    const next = { ...localReviews, [mk]: { ...localReviews[mk], [selWeek]: { ...curReview, [field]: value } } };
+    try { save(reviewKey, next); setLocalReviews(next); setSaveError(""); }
+    catch (error) { setSaveError(error.message); }
   };
 
   const pCol = (p) => p >= 80 ? C.lime : p >= 50 ? C.gold : p >= 30 ? C.orange : C.red;
 
   return (
     <div>
+      {saveError && <div role="alert" style={{ color: C.red }}>{saveError} This edit was not accepted.</div>}
       {/* ── Header row ─────────────────────────────────────────────── */}
       <div style={{ display: "flex", alignItems: "flex-end", gap: 14, marginBottom: 6, flexWrap: "wrap" }}>
         <div>

@@ -1,10 +1,10 @@
 import { useState, useRef } from "react";
 import { C } from "../constants";
-import { exportProfile } from "../storage";
+import { MAX_IMPORT_BYTES } from "../storage";
 
 export default function ProfileManager({
   profiles, activeId, onSwitch, onCreate, onDelete, onReset,
-  onImport, onClose, onRename, bin, onRestore, onPermDelete, onEmptyBin,
+  onImport, onClose, onRename, bin, onRestore, onPermDelete, onEmptyBin, onExport, error,
 }) {
   const [newName,   setNewName]   = useState("");
   const [editId,    setEditId]    = useState(null);
@@ -19,11 +19,17 @@ export default function ProfileManager({
   const handleImportFile = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportErr("Profile files must be 2 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => {
       try { onImport(ev.target.result); setImportErr(""); }
       catch (err) { setImportErr("Invalid file: " + err.message); }
     };
+    reader.onerror = () => setImportErr("Could not read this file. Please try again.");
     reader.readAsText(file);
     e.target.value = "";
   };
@@ -57,6 +63,7 @@ export default function ProfileManager({
         </div>
 
         <div className="pm-body">
+          {error && <div role="alert" style={{ color: C.red }}>{error}</div>}
           {pmTab === "profiles" && (<>
             {profiles.map(prof => {
               const isActive  = prof.id === activeId;
@@ -87,7 +94,7 @@ export default function ProfileManager({
                   <div className="pm-profile-actions">
                     {!isActive && <button onClick={() => onSwitch(prof.id)} style={{ ...btnBase, background: C.purple, color: C.white, border: `1px solid ${C.purp2}` }}>Switch</button>}
                     <button onClick={() => { setEditId(prof.id); setEditName(prof.name); }} style={{ ...btnBase, background: C.deep, color: C.off, border: `1px solid ${C.border}` }}>✎ Rename</button>
-                    <button onClick={() => exportProfile(prof.id, prof.name)} style={{ ...btnBase, background: "#0d2e14", color: C.lime, border: `1px solid ${C.lime}44` }}>⬇ Export</button>
+                    <button onClick={() => onExport(prof.id, prof.name)} style={{ ...btnBase, background: "#0d2e14", color: C.lime, border: `1px solid ${C.lime}44` }}>⬇ Export</button>
                     <button onClick={() => setConfirm({ type: "reset", id: prof.id, name: prof.name })} style={{ ...btnBase, background: "#2D1B00", color: C.orange, border: `1px solid ${C.orange}44` }}>↺ Reset</button>
                     {profiles.length > 1 && (
                       <button onClick={() => setConfirm({ type: "delete", id: prof.id, name: prof.name })}

@@ -1,23 +1,24 @@
 import { useState, useMemo } from "react";
 import { C, MONTHS } from "../constants";
-import { dim, mkey, habitAvoid } from "../utils";
+import { dim, mkey, habitSucceeded, elapsedDays } from "../utils";
 
 export default function YearPage({ habits, completions, year: initYear }) {
   const [year, setYear] = useState(initYear);
-  const now = new Date();
+  const today = new Date().toDateString();
+  const now = useMemo(() => new Date(today), [today]);
 
   const yearStats = useMemo(() => {
     const months = [];
     for (let m = 0; m < 12; m++) {
       const d2 = dim(year, m), mk2 = mkey(year, m);
+      const pastDays = elapsedDays(year, m, now);
       let done = 0, total = 0;
       const dayData = [];
       for (let d = 1; d <= d2; d++) {
         let dd = 0, dt = 0;
-        habits.forEach((h, hi) => {
+        if (d <= pastDays) habits.forEach((h, hi) => {
           const v = completions[mk2]?.[hi]?.[d];
-          const avoid = habitAvoid(h);
-          if (avoid) { if (v !== "done") dd++; } else { if (v === "done") dd++; }
+          if (habitSucceeded(h, v)) dd++;
           dt++;
         });
         done += dd; total += dt;
@@ -26,7 +27,7 @@ export default function YearPage({ habits, completions, year: initYear }) {
       months.push({ m, name: MONTHS[m], days: d2, done, total, pct: total > 0 ? Math.round(done / total * 100) : 0, dayData });
     }
     return months;
-  }, [habits, completions, year]);
+  }, [habits, completions, year, now]);
 
   const pCol = (p) => p >= 80 ? C.lime : p >= 50 ? C.gold : p >= 30 ? C.orange : C.red;
   const heatCol = (p) => {

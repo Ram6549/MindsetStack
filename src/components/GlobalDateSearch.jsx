@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { C, MONTHS, TASK_PRIS, TASK_STATS } from "../constants";
-import { dim, mkey, ordinal } from "../utils";
+import { C, MONTHS } from "../constants";
+import { dim, mkey, ordinal, weekStart, monthLabel } from "../utils";
 import CalendarPicker from "./CalendarPicker";
 import DayRow from "./DayRow";
 import HoverCard from "./HoverCard";
 
 export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
-  const now = new Date();
+  const today = new Date().toDateString();
+  const now = useMemo(() => new Date(today), [today]);
   const [query,       setQuery]       = useState("");
   const [cursor,      setCursor]      = useState(0);
   const [tab,         setTab]         = useState("week");
@@ -16,7 +17,6 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
   const tooltipElRef = useRef(null);
 
   useEffect(() => { setTimeout(() => inputRef.current?.focus(), 60); }, []);
-  useEffect(() => { setCursor(0); }, [query]);
   useEffect(() => {
     if (!listRef.current) return;
     const items = listRef.current.querySelectorAll("[data-item]");
@@ -27,6 +27,11 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
   const allDays = useMemo(() => {
     const monthKeys = new Set(Object.keys(allTasks));
     monthKeys.add(mkey(now.getFullYear(), now.getMonth()));
+    const monday = weekStart(now);
+    const nextMonday = new Date(monday); nextMonday.setDate(monday.getDate() + 7);
+    const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
+    monthKeys.add(mkey(monday.getFullYear(), monday.getMonth()));
+    monthKeys.add(mkey(sunday.getFullYear(), sunday.getMonth()));
     const days = [];
     for (const mk2 of monthKeys) {
       const parts = mk2.split("-");
@@ -44,19 +49,16 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
         const doneC   = dtasks.filter(t => t.status === "✅ Done").length;
         const pct     = dtasks.length ? Math.round(doneC / dtasks.length * 100) : null;
         const ord     = ordinal(d);
-        const todayDOW = now.getDay();
-        const monday   = new Date(now); monday.setDate(now.getDate() - (todayDOW === 0 ? 6 : todayDOW - 1));
-        const sunday   = new Date(monday); sunday.setDate(monday.getDate() + 6);
-        const isThisWeek = date >= monday && date <= sunday;
+        const isThisWeek = date >= monday && date < nextMonday;
         days.push({
           y, m, d, date, dow, dowS, isToday, isFuture, isPast, isThisWeek, ord, dtasks, doneC, pct,
-          monthLabel: `${MONTHS[m].slice(0, 3)} ${y}`,
+          monthLabel: monthLabel(m, y),
         });
       }
     }
     days.sort((a, b) => a.date - b.date);
     return days;
-  }, [allTasks]);
+  }, [allTasks, now]);
 
   const todayObj  = useMemo(() => allDays.find(x => x.isToday), [allDays]);
   const weekDays  = useMemo(() => allDays.filter(x => x.isThisWeek), [allDays]);
@@ -86,7 +88,7 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
     if (tab === "month") return allDays.filter(x => x.m === now.getMonth() && x.y === now.getFullYear());
     if (tab === "calendar") return [];
     return withTasks.slice(0, 40);
-  }, [q, queryResults, tab, weekDays, allDays, withTasks]);
+  }, [q, queryResults, tab, weekDays, allDays, withTasks, now]);
 
   const go = useCallback((item) => { onJump(item.y, item.m, item.d); onClose(); }, [onJump, onClose]);
 
@@ -126,14 +128,14 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
             borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
             <span style={{ fontSize: 18, color: C.neon, flexShrink: 0 }}>🗓</span>
             <input ref={inputRef} value={query}
-              onChange={e => { setQuery(e.target.value); if (tab === "calendar") setTab("week"); }}
+              onChange={e => { setQuery(e.target.value); setCursor(0); if (tab === "calendar") setTab("week"); }}
               onKeyDown={onKey}
               placeholder="Search by day, date, weekday, month, or task keyword…"
               aria-label="Search dates"
               style={{ flex: 1, background: "transparent", border: "none", color: C.white, fontSize: 14,
                 outline: "none", fontFamily: "'DM Sans',sans-serif" }} />
             {query
-              ? <button onClick={() => setQuery("")} style={{ background: C.deep, border: `1px solid ${C.border}`, color: C.gray, cursor: "pointer", fontSize: 12, padding: "3px 8px", borderRadius: 6, fontFamily: "inherit" }}>✕ Clear</button>
+              ? <button onClick={() => { setQuery(""); setCursor(0); }} style={{ background: C.deep, border: `1px solid ${C.border}`, color: C.gray, cursor: "pointer", fontSize: 12, padding: "3px 8px", borderRadius: 6, fontFamily: "inherit" }}>✕ Clear</button>
               : <kbd style={{ background: C.deep, color: C.lgray, border: `1px solid ${C.border}`, borderRadius: 6, padding: "3px 8px", fontSize: 10, fontFamily: "monospace", flexShrink: 0 }}>ESC</kbd>}
           </div>
 
@@ -195,7 +197,7 @@ export default function GlobalDateSearch({ allTasks, onClose, onJump }) {
               { id: "all",      label: `📋 All (${withTasks.length})` },
               { id: "calendar", label: "📆 Calendar" },
             ].map(t => (
-              <button key={t.id} onClick={() => { setTab(t.id); setQuery(""); }}
+              <button key={t.id} onClick={() => { setTab(t.id); setQuery(""); setCursor(0); }}
                 role="tab"
                 aria-selected={tab === t.id}
                 style={{

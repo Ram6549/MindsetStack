@@ -4,7 +4,7 @@ import { habitName, habitAvoid, toHabitObj } from "../utils";
 import ConfirmModal from "../components/ConfirmModal";
 import CtxMenu from "../components/CtxMenu";
 
-export default function HabitPage({ habits, setHabits, deleteHabits, year, month, days, toggleCell, getCell, habitDone, dayTotal }) {
+export default function HabitPage({ habits, setHabits, deleteHabits, year, month, days, scoreDays, toggleCell, getCell, habitDone, dayTotal }) {
   const [editing,    setEditing]    = useState(null);
   const [hov,        setHov]        = useState(null);
   const [ctx,        setCtx]        = useState(null);
@@ -114,7 +114,7 @@ export default function HabitPage({ habits, setHabits, deleteHabits, year, month
         </tr>
         {sectionHabits.map(({ h, i: hIdx }) => {
           const done = habitDone(hIdx);
-          const p    = Math.round(done / days * 100);
+          const p    = scoreDays > 0 ? Math.round(done / scoreDays * 100) : 0;
           const rowBg = hIdx % 2 === 0 ? C.card : C.panel;
           const avoid = habitAvoid(h);
           const isSelected = selected.has(hIdx);
